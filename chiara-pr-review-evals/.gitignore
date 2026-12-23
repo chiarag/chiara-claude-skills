@@ -1,0 +1,5 @@
+# Test data about private code. Keep it on your own machine.
+answers/
+results*/
+scores*.md
+cases.txt

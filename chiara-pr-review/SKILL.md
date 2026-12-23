@@ -12,21 +12,28 @@ Review a pull request, discuss the findings with the user, and (only when told) 
 
 - `<PR number>` (required). If missing, ask for it.
 - `--model` (default `sonnet`): `sonnet`, `opus`, `fable` or `haiku`.
-- `--effort` (default `medium`): `low`, `medium`, `high`, `xhigh` or `max`.
+- `--effort` (default `high`): `low`, `medium`, `high`, `xhigh` or `max`.
 
 **Cap rule:** Every subagent you launch (reviewers and any verification or follow-up agents) uses exactly the `--model` and `--effort` passed in, or the defaults. Never use a stronger model or higher effort than that.
 
-## Step 1: Approval to fetch
+**Asking the user:** Wherever this skill says to ask or confirm, use the `AskUserQuestion` tool so the user can click an option. If it is unavailable (for example in a non-interactive session), ask the same question in plain text and wait for the answer. Keep questions short and options few.
 
-Before running any `gh` command, ask one line and wait for a yes:
+## Step 1: Settings (only if not passed)
 
-> OK to fetch PR #<N> via gh?
+If `--model` or `--effort` was not passed, ask with `AskUserQuestion` (one question per missing flag, in a single call):
 
-Do not summarize a plan. Do not fetch anything until the user approves. If a `gh` command fails (not authenticated, PR not found, no access), stop and report the error. Do not try workarounds.
+- Model: `sonnet (default)`, `opus`, `fable`, `haiku`
+- Effort: `high (default)`, `medium`, `low`, `xhigh`
+
+If both were passed, skip this step. The user can pick "Other" to type a value, which is how `max` is chosen.
+
+`AskUserQuestion` allows at most 4 options per question, a header of 12 characters or fewer, and requires a description on every option. Keep within those limits or the call fails with "invalid tool parameters".
 
 ## Step 2: Fetch (read-only)
 
-After approval, run only read-only commands:
+Fetching is pre-approved: do not ask before running the `gh` commands below. If a `gh` command fails (not authenticated, PR not found, no access), stop and report the error. Do not try workarounds.
+
+Run only read-only commands:
 
 - `gh pr view <N> --json number,title,body,author,baseRefName,headRefName,headRefOid,files,url`
 - `gh pr diff <N>`
@@ -144,7 +151,7 @@ Keep the findings as a numbered working list, and let the user drive. Support re
 - Edits: reword, change severity, merge, split, drop or add a finding.
 - Re-show the updated list or specific comments on request.
 
-**After every change, rewrite the report file** so it matches the current state (verdict, summary counts, numbering and comment text), and say briefly what changed. If a change alters the verdict, update it and say so.
+**After every change, rewrite the report file** so it matches the current state (verdict, summary counts, numbering and comment text), repeat the link, and say briefly what changed. If a change alters the verdict, update it and say so.
 
 Draft comment wording as a human reviewer would write it: short and specific. Lead with what you noticed and why it matters, then, if useful, invite the author's view with a question. Be collaborative, not prescriptive: the author knows the context and may have a reason you can't see.
 
@@ -159,7 +166,7 @@ Start each comment with its prefix as defined in Step 6. Keep everything local u
 
 Only when the user asks to post:
 
-1. Make sure the report file is up to date, then show the final list of inline comments (path, line, and exact text including the tag line) and the review body. Ask for explicit confirmation. Do not post without it. Build the payload from the current working list, which the file mirrors.
+1. Make sure the report file is up to date, then show the final list of inline comments (path, line, and exact text including the tag line) in chat. Then ask with `AskUserQuestion`, with options `Post as pending review`, `Let me change something first`, `Cancel`. Do not post unless the user picks "Post as pending review". Build the payload from the current working list, which the file mirrors.
 2. Build every comment body as: the prefix (below), the comment text, then a blank line, then `*(with Claude Code)*` on its own line. Every inline comment gets this tag line.
 
    **Comment prefixes (posted GitHub comments only).** The prefix starts the comment. The report file still groups findings under Critical, Major and Minor headings, but the comment text shown there is the exact text that will post, prefix included.
@@ -171,17 +178,16 @@ Only when the user asks to post:
    | Minor | `Minor:` | No |
 
    Use `Category` labels from this fixed list: Architecture, Encapsulation, Third-party API, Correctness, Security, PII, Tests, Comments. Pick the single closest label. A Major comment carries only its category, so a comment with no severity word is understood to be significant.
-3. Build the review body: a short summary (counts by severity, main themes), a line "Suggested verdict: <verdict>", a blank line, then `*(with Claude Code)*`. The user may keep, edit or delete it when they submit.
-4. Skip any finding marked **(outside diff)**. List them in the chat so the user can add them manually.
-5. Write the payload as a JSON file in the scratchpad directory and send it with `gh api --input`, so comment text is never interpolated into a shell command:
+3. Skip any finding marked **(outside diff)**. List them in the chat so the user can add them manually.
+4. Write the payload as a JSON file in the scratchpad directory and send it with `gh api --input`, so comment text is never interpolated into a shell command:
 
    ```
    gh api repos/<owner>/<repo>/pulls/<N>/reviews --method POST --input <payload.json>
    ```
 
-   Payload shape: `commit_id` (the head SHA), `body`, and `comments` (each with `path`, `line`, `side: "RIGHT"`, and `body`, plus `start_line` and `start_side` for ranges). **Omit the `event` field.** Omitting it keeps the review PENDING, visible only to the user.
-6. **Never** set `event` to `APPROVE`, `REQUEST_CHANGES` or `COMMENT`. Never submit the review. The verdict is the user's decision.
-7. After a successful call, tell the user to open the PR's "Files changed" tab, review the pending comments, and click "Finish your review" to choose a verdict.
+   Payload shape: `commit_id` (the head SHA) and `comments` (each with `path`, `line`, `side: "RIGHT"`, and `body`, plus `start_line` and `start_side` for ranges). Do not set a review-level `body`. **Omit the `event` field.** Omitting it keeps the review PENDING, visible only to the user.
+5. **Never** set `event` to `APPROVE`, `REQUEST_CHANGES` or `COMMENT`. Never submit the review. The verdict is the user's decision.
+6. After a successful call, tell the user to open the PR's "Files changed" tab, review the pending comments, and click "Finish your review" to choose a verdict.
 
 If the call fails (for example the user already has a pending review on this PR, or a line is not in the diff), **stop and report the exact error**. Do not retry with a different approach. Do not delete or alter any existing pending review. Tell the user what to fix and let them decide.
 
